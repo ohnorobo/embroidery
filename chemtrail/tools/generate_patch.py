@@ -1,7 +1,7 @@
 """Generate the Chemtrail Operations patch SVGs.
 
 Outputs (in the project folder):
-  chemtrail_patch.svg           clean artwork, no Ink/Stitch markup
+  chemtrail_patch.svg           clean artwork, no Ink/Stitch markup (sky and plane are explicit geometry, see sky_path)
   chemtrail_patch_livetext.svg  same, with editable SVG text
   chemtrail_patch_stitch.svg    Ink/Stitch-ready: hidden fabric/debug layers, satin lettering, cut line, merrow satin
 Needs: fonttools svgpathtools numpy (python3 -m pip install --user --break-system-packages ...)
@@ -48,7 +48,64 @@ def bake(fn):
             if first: out.append(f"{x*sx+tx:.2f} {y*sy+ty:.2f}"); first=False
             else: out.append(f"{x*sx:.2f} {y*sy:.2f}")
     return " ".join(out)
-white_d=bake(os.path.join(HERE, "white_trace.svg"))
+
+# ---- sky-and-plane as explicit geometry (replaces the pixel trace in white_trace.svg)
+# Coordinates are the right half only, in "trace pixels" relative to the centre (x right, y down;
+# the sky circle has radius SKY_R_PX), measured from the photo trace. The left half is mirrored.
+SKY_R_PX = 665.26
+def LE(x):   # wing leading edge, root (45,-326) to tip (380,-142)
+    return -326 + (184/335)*(x-45)
+def TE(x):   # wing trailing edge, column (186,-146) to tip (382,-112)
+    return -146 + (34/196)*(x-186)
+NOSE = (0, -546)
+JUNCTION = (585.4, 316)                      # where the lobe bottom leaves the sky circle
+PLANE_RIGHT = [                              # black boundary from the nose tip down the right side to JUNCTION
+    ('C', [(19.7, -546), (45, -442), (45, -420)]),         # rounded nose
+    ('L', [(45, LE(45))]),                                 # fuselage side down to the wing root
+    ('L', [(95, LE(95))]),                                 # leading edge
+    ('L', [(95, -372)]), ('Q', [(95, -386), (110, -386)]), ('Q', [(125, -386), (125, -372)]), ('L', [(125, LE(125))]),   # inner engine
+    ('L', [(188, LE(188))]),
+    ('L', [(188, -318)]), ('Q', [(188, -332), (204, -332)]), ('Q', [(220, -332), (220, -318)]), ('L', [(220, LE(220))]),  # outer engine
+    ('L', [(372, LE(372))]), ('Q', [(383, LE(383)), (383, -133)]),      # leading edge to rounded tip
+    ('L', [(383, -121)]), ('Q', [(383, TE(383)), (372, TE(372))]),      # tip to trailing edge
+    ('L', [(186, TE(186))]),                               # trailing edge back to the trail column
+    ('L', [(186, 170)]),                                   # trail column, outer edge
+    ('C', [(186, 230), (294, 383), (412.5, 383)]),         # flare out to the lobe bottom
+    ('C', [(520, 383), (564, 355.6), JUNCTION]),           # lobe bottom up to the sky circle
+]
+SLIT_RIGHT = [                               # closed: gap between fuselage and trail column
+    ('M', [(45, -120)]),
+    ('C', [(45, -150), (60, -170), (72, -170)]), ('C', [(82, -170), (90, -152), (90, -120)]),   # arched top
+    ('L', [(82, 140)]),                                    # outer edge
+    ('C', [(82, 156), (72, 163), (62, 163)]), ('C', [(50, 163), (34, 150), (27, 124)]),         # rounded bottom
+    ('C', [(27, 97), (45, 70), (45, 35)]),                 # tail cone
+]
+CONTRAIL_RIGHT = [                           # from top centre down the right side to the tip
+    ('L', [(38, 222)]), ('C', [(62, 222), (78.6, 230), (78.6, 250)]),   # flat top, rounded shoulder
+    ('L', [(64.9, 345)]),                                  # tapering side
+    ('C', [(44, 470), (18, 502), (0, 502)]),               # rounded tip
+]
+def sky_path():
+    S_ = k*SKY_SCALE
+    def P(p, mirror=False): return f"{C + (-p[0] if mirror else p[0])*S_:.2f} {C + p[1]*S_:.2f}"
+    def fwd(segs, mirror=False): return [f"{c} " + " ".join(P(p, mirror) for p in pts) for c, pts in segs]
+    def rev(start, segs, mirror=True):   # the same segments walked backwards (mirrored by default)
+        nodes = [start] + [pts[-1] for _, pts in segs]; out = []
+        for i in range(len(segs)-1, -1, -1):
+            c, pts = segs[i]
+            out.append(f"{c} " + " ".join(P(p, mirror) for p in (list(reversed(pts[:-1])) + [nodes[i]])))
+        return out
+    R_ = SKY_R_PX*S_
+    # 1. sky outline: over the top along the circle, then the plane boundary left side up to the nose and down the right
+    d = [f"M {P(JUNCTION)}", f"A {R_:.2f} {R_:.2f} 0 1 0 {P(JUNCTION, True)}"] + rev(NOSE, PLANE_RIGHT) + fwd(PLANE_RIGHT) + ["Z"]
+    # 2. the two slits
+    for m in (False, True): d += fwd(SLIT_RIGHT, m) + ["Z"]
+    # 3. contrail: top centre -> right side -> tip -> left side back up
+    top = (0, 222)
+    d += [f"M {P(top)}"] + fwd(CONTRAIL_RIGHT) + rev(top, CONTRAIL_RIGHT) + ["Z"]
+    return " ".join(d)
+white_d = sky_path()
+
 
 # ---- font
 f = TTFont(FONT); gs = f.getGlyphSet(); cmap = f.getBestCmap(); hmtx = f["hmtx"]
